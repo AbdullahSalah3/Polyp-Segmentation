@@ -296,8 +296,6 @@ def split_dataset(pairs, test_size=0.30, random_state=42):
         random_state=random_state
     )
 
-
-
     return train_pairs, test_pairs
 
 
@@ -434,23 +432,7 @@ def add_poisson_noise(image, rng, levels=255):
 
 
 # ==========================================
-# Cell 16: Apply Gaussian Blur
-# ==========================================
-
-def apply_gaussian_blur(image, kernel_size=5):
-
-    # Apply Gaussian Blur
-    blurred_image = cv2.GaussianBlur(
-        image,
-        (kernel_size, kernel_size),
-        0
-    )
-
-    return blurred_image
-
-
-# ==========================================
-# Cell 17: Controlled Degradation
+# Cell 16: Controlled Degradation
 # ==========================================
 
 def degrade_image(image, method="gaussian", seed=42):
@@ -498,7 +480,7 @@ def degrade_image(image, method="gaussian", seed=42):
     # Gaussian Blur (Additional degradation)
     elif method == "blur":
 
-        degraded_image = apply_gaussian_blur(
+        degraded_image = apply_gaussian_filter(
             image,
             kernel_size=5
         )
@@ -513,7 +495,7 @@ def degrade_image(image, method="gaussian", seed=42):
 
 
 # ==========================================
-# Cell 18: Mean Filter
+# Cell 17: Mean Filter
 # ==========================================
 
 def apply_mean_filter(image, kernel_size=5):
@@ -528,7 +510,7 @@ def apply_mean_filter(image, kernel_size=5):
 
 
 # ==========================================
-# Cell 19: Gaussian Filter
+# Cell 18: Gaussian Filter
 # ==========================================
 
 def apply_gaussian_filter(image, kernel_size=5):
@@ -544,7 +526,7 @@ def apply_gaussian_filter(image, kernel_size=5):
 
 
 # ==========================================
-# Cell 20: Median Filter
+# Cell 19: Median Filter
 # ==========================================
 
 def apply_median_filter(image, kernel_size=5):
@@ -559,7 +541,7 @@ def apply_median_filter(image, kernel_size=5):
 
 
 # ==========================================
-# Cell 21: Main Function
+# Cell 20: Main Function
 # ==========================================
 
 def main():
@@ -625,16 +607,9 @@ def main():
 
 
 # ==========================================
-# Cell 22: Run Main Function
+# Cell 21: Run Main Function
 # ==========================================
 
 if __name__ == "__main__":
 
     main()
-
-
-
-
-
-
-
