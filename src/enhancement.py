@@ -12,101 +12,93 @@
 # Cell 1: Import Libraries
 # ==========================================
 
-import os
-import zipfile
 import cv2
 import numpy as np
-import matplotlib.pyplot as plt
 from pathlib import Path
-from typing import Union, Tuple, Optional, List, Dict
+from typing import Tuple, Optional, List, Dict
 
 
 # ==========================================
-# Cell 2: Dataset Path Configuration & Loader
+# Cell 2: Dataset Imports & Sample Loader
 # ==========================================
 
-PROJECT_ROOT = Path(__file__).resolve().parent.parent
+# Support package and direct execution
+if __package__:
+    from .data import (
+        get_image_mask_pairs,
+        load_image,
+        load_ground_truth,
+        split_dataset,
+        open_dataset,
+        get_image_mask_paths,
+        load_image_from_zip,
+        load_mask_from_zip
+    )
+else:
+    import sys
 
-# Search paths for dataset in priority order (matches data.py and metrics.py)
-CANDIDATE_DATASET_PATHS = [
-    PROJECT_ROOT / "data" / "dataset.zip",
-    PROJECT_ROOT / "data" / "kvasir-seg.zip",
-    Path(r"c:\Users\ohmar\OneDrive\Desktop\kvasir-seg.zip"),
-    Path.home() / "Desktop" / "kvasir-seg.zip",
-]
+    PROJECT_ROOT = Path(__file__).resolve().parent.parent
 
+    if str(PROJECT_ROOT) not in sys.path:
+        sys.path.insert(0, str(PROJECT_ROOT))
 
-def get_dataset_path() -> Optional[Path]:
-    """
-    Locate the available dataset zip file.
-    """
-    for candidate in CANDIDATE_DATASET_PATHS:
-        if candidate.is_file():
-            return candidate
-    return None
+    from src.data import (
+        get_image_mask_pairs,
+        load_image,
+        load_ground_truth,
+        split_dataset,
+        open_dataset,
+        get_image_mask_paths,
+        load_image_from_zip,
+        load_mask_from_zip
+    )
 
 
 def load_dataset_sample(
-    sample_index: int = 0,
-    zip_path: Optional[Union[str, Path]] = None
+    sample_index: int = 0
 ) -> Tuple[np.ndarray, np.ndarray, str]:
     """
-    Load RGB image and ground-truth binary mask from Kvasir-SEG dataset.
-    Maintains exact original order from dataset.namelist().
+    Load RGB image and ground-truth binary mask using data.py loaders.
+    Prioritizes resized dataset pairs, with a fallback to direct zip archive loading.
     """
-    if zip_path is None:
-        zip_path = get_dataset_path()
+    pairs = get_image_mask_pairs()
 
-    if zip_path is None or not Path(zip_path).is_file():
-        raise FileNotFoundError(
-            f"Dataset archive not found. Checked: {[str(p) for p in CANDIDATE_DATASET_PATHS]}"
-        )
+    if len(pairs) > 0:
+        image_path, mask_path = pairs[sample_index % len(pairs)]
+        image = load_image(image_path)
+        mask = load_ground_truth(mask_path)
+        sample_name = image_path.stem
+        return image, mask, sample_name
 
-    zip_path = Path(zip_path)
-    image_extensions = (".jpg", ".jpeg", ".png", ".bmp")
+    # Fallback to direct zip dataset loading via data.py
+    dataset = open_dataset()
+    try:
+        image_paths, mask_paths = get_image_mask_paths(dataset)
 
-    with zipfile.ZipFile(zip_path, "r") as archive:
-        all_files = archive.namelist()
+        if not image_paths:
+            raise ValueError("No images found in dataset archive")
 
-        image_files = []
-        mask_map = {}
+        selected_img_path = image_paths[sample_index % len(image_paths)]
+        sample_name = Path(selected_img_path).stem
 
-        for file in all_files:
-            if file.lower().endswith(image_extensions):
-                if "/masks/" in file.lower() or file.lower().startswith("masks/"):
-                    name = Path(file).stem
-                    mask_map[name] = file
-                elif "/images/" in file.lower() or file.lower().startswith("images/"):
-                    image_files.append(file)
+        # Load and resize to standard 512x512 matching data.py
+        raw_image = load_image_from_zip(dataset, selected_img_path)
+        image = cv2.resize(raw_image, (512, 512), interpolation=cv2.INTER_AREA)
 
-        if not image_files:
-            raise ValueError(f"No image files found inside {zip_path}")
+        if sample_name in mask_paths:
+            raw_mask = load_mask_from_zip(dataset, mask_paths[sample_name])
+            resized_mask = cv2.resize(raw_mask, (512, 512), interpolation=cv2.INTER_NEAREST)
+            mask = (resized_mask > 0).astype(np.uint8)
+        else:
+            mask = np.zeros((512, 512), dtype=np.uint8)
 
-        sample_img_file = image_files[sample_index % len(image_files)]
-        sample_name = Path(sample_img_file).stem
-
-        if sample_name not in mask_map:
-            raise ValueError(f"Matching mask for '{sample_name}' not found")
-
-        sample_mask_file = mask_map[sample_name]
-
-        # Decode image (RGB)
-        img_bytes = archive.read(sample_img_file)
-        img_arr = np.frombuffer(img_bytes, dtype=np.uint8)
-        image = cv2.imdecode(img_arr, cv2.IMREAD_COLOR)
-        image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-
-        # Decode mask (Binary uint8: 0 or 1)
-        mask_bytes = archive.read(sample_mask_file)
-        mask_arr = np.frombuffer(mask_bytes, dtype=np.uint8)
-        mask = cv2.imdecode(mask_arr, cv2.IMREAD_GRAYSCALE)
-        mask_binary = (mask > 127).astype(np.uint8)
-
-        return image, mask_binary, sample_name
+        return image, mask, sample_name
+    finally:
+        dataset.close()
 
 
 # ==========================================
-# Cell 3: Histogram Analysis
+# Cell 3: Histogram Analysis & Statistics
 # ==========================================
 
 def compute_histogram(
@@ -299,7 +291,6 @@ def apply_gaussian_smoothing(
     """
     Gaussian smoothing filter with standard deviation sigma.
     """
-    # Ensure kernel size is odd
     if kernel_size % 2 == 0:
         kernel_size += 1
     return cv2.GaussianBlur(image, (kernel_size, kernel_size), sigma)
@@ -449,11 +440,11 @@ def main() -> None:
     print("Running Image Enhancement Module on Kvasir-SEG Dataset")
     print("=" * 60)
 
-    # 1. Load dataset sample
+    # 1. Load dataset sample using data.py loaders
     image, mask, sample_name = load_dataset_sample(sample_index=0)
-    print(f"Loaded Sample       : {sample_name}.jpg")
-    print(f"Original Image Shape: {image.shape}")
-    print(f"Original Mask Shape : {mask.shape} (Polyp pixels: {mask.sum()})")
+    print(f"Sample Name         : {sample_name}")
+    print(f"Image Shape         : {image.shape}")
+    print(f"Mask Shape          : {mask.shape} (Polyp Pixels: {int(mask.sum())})")
 
     # 2. Histogram Statistics
     stats = analyze_histogram_stats(image)
@@ -474,14 +465,18 @@ def main() -> None:
     print("\n[Running Kernel-Size Study (Sizes: 3, 5, 7, 9, 11)]")
     kernel_results = run_kernel_size_study(image, [3, 5, 7, 9, 11])
     for k in [3, 5, 7, 9, 11]:
-        gauss_std = np.std(kernel_results["gaussian"][k])
-        unsharp_std = np.std(kernel_results["unsharp"][k])
+        gauss_std = float(np.std(kernel_results["gaussian"][k]))
+        unsharp_std = float(np.std(kernel_results["unsharp"][k]))
         print(f"  Kernel {k:2d}x{k:<2d} -> Gaussian Std: {gauss_std:5.2f} | Unsharp Mask Std: {unsharp_std:5.2f}")
 
     print("\n" + "=" * 60)
     print("Image Enhancement Module Verification Completed Successfully!")
     print("=" * 60)
 
+
+# ==========================================
+# Cell 11: Run Main Function
+# ==========================================
 
 if __name__ == "__main__":
     main()

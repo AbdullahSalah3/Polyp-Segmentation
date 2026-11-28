@@ -16,7 +16,20 @@ import cv2
 import numpy as np
 
 from pathlib import Path
-from sklearn.model_selection import train_test_split
+try:
+    from sklearn.model_selection import train_test_split
+except ImportError:
+    def train_test_split(arrays, test_size=0.30, random_state=42):
+        rng = np.random.RandomState(random_state)
+        n = len(arrays)
+        indices = np.arange(n)
+        rng.shuffle(indices)
+        split_idx = int(n * (1.0 - test_size))
+        train_idx = indices[:split_idx]
+        test_idx = indices[split_idx:]
+        train_items = [arrays[i] for i in train_idx]
+        test_items = [arrays[i] for i in test_idx]
+        return train_items, test_items
 
 
 # ==========================================
