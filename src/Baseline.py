@@ -1,8 +1,5 @@
 
-
-# pipeline.py
-
-
+# Baseline.py
 import cv2
 import numpy as np
 
@@ -50,7 +47,7 @@ else:
 
 
 
-# Cell 1: Prepare Dataset Split
+# Prepare Dataset Split
 
 
 def prepare_dataset_split():

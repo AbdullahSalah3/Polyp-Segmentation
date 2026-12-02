@@ -1,15 +1,11 @@
 
-# ==========================================
 # data.py
 # Image Loading, Resizing, Splitting,
-# Ground Truth, Controlled Degradation
-# and Restoration Filters
-# ==========================================
+# ِApplay Filters
 
 
-# ==========================================
-# Cell 1: Import Libraries
-# ==========================================
+
+# Import Libraries
 
 import zipfile
 import cv2
@@ -32,9 +28,7 @@ except ImportError:
         return train_items, test_items
 
 
-# ==========================================
-# Cell 2: Dataset Paths
-# ==========================================
+# Dataset Paths
 
 # Project main folder
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -47,9 +41,7 @@ IMAGES_OUTPUT = PROJECT_ROOT / "data" / "resized_dataset" / "images"
 MASKS_OUTPUT = PROJECT_ROOT / "data" / "resized_dataset" / "masks"
 
 
-# ==========================================
-# Cell 3: Read ZIP Dataset
-# ==========================================
+#  Read ZIP Dataset
 
 def open_dataset():
 
@@ -59,9 +51,9 @@ def open_dataset():
     return dataset
 
 
-# ==========================================
-# Cell 4: Get Image and Mask Paths
-# ==========================================
+
+#Get Image and Mask Paths
+
 
 def get_image_mask_paths(dataset):
 
@@ -96,9 +88,9 @@ def get_image_mask_paths(dataset):
     return image_paths, mask_paths
 
 
-# ==========================================
-# Cell 5: Load Image from ZIP
-# ==========================================
+
+#  Load Image from ZIP
+
 
 def load_image_from_zip(dataset, image_path):
 
@@ -121,9 +113,9 @@ def load_image_from_zip(dataset, image_path):
     return image
 
 
-# ==========================================
-# Cell 6: Load Ground Truth Mask from ZIP
-# ==========================================
+
+# Load Ground Truth Mask from ZIP
+
 
 def load_mask_from_zip(dataset, mask_path):
 
@@ -146,9 +138,9 @@ def load_mask_from_zip(dataset, mask_path):
     return mask
 
 
-# ==========================================
-# Cell 7: Resize Images and Masks
-# ==========================================
+
+#  Resize Images and Masks
+
 
 def resize_dataset(dataset, image_paths, mask_paths, size=(512, 512)):
 
@@ -218,9 +210,9 @@ def resize_dataset(dataset, image_paths, mask_paths, size=(512, 512)):
     print("Masks Saved:", mask_count)
 
 
-# ==========================================
-# Cell 8: Get Resized Image-Mask Pairs
-# ==========================================
+
+# Get Resized Image-Mask Pairs
+
 
 def get_image_mask_pairs():
 
@@ -252,9 +244,9 @@ def get_image_mask_pairs():
     return pairs
 
 
-# ==========================================
-# Cell 9: Load Resized Image
-# ==========================================
+
+#  Load Resized Image
+
 
 def load_image(image_path):
 
@@ -274,9 +266,9 @@ def load_image(image_path):
     return image
 
 
-# ==========================================
-# Cell 10: Load Resized Ground Truth
-# ==========================================
+
+# Load Resized Ground Truth
+
 
 def load_ground_truth(mask_path):
 
@@ -296,9 +288,9 @@ def load_ground_truth(mask_path):
     return mask
 
 
-# ==========================================
-# Cell 11: Split Dataset
-# ==========================================
+
+# Split Dataset
+
 
 def split_dataset(pairs, test_size=0.30, random_state=42):
 
@@ -312,9 +304,9 @@ def split_dataset(pairs, test_size=0.30, random_state=42):
     return train_pairs, test_pairs
 
 
-# ==========================================
-# Cell 12: Add Gaussian Noise
-# ==========================================
+
+# Add Gaussian Noise
+
 
 def add_gaussian_noise(image, rng, mean=0, sigma=25):
 
@@ -344,9 +336,9 @@ def add_gaussian_noise(image, rng, mean=0, sigma=25):
     return noisy_image
 
 
-# ==========================================
-# Cell 13: Add Salt and Pepper Noise
-# ==========================================
+
+#  Add Salt and Pepper Noise
+
 
 def add_salt_pepper_noise(image, rng, amount=0.05):
 
@@ -382,9 +374,9 @@ def add_salt_pepper_noise(image, rng, amount=0.05):
     return noisy_image
 
 
-# ==========================================
-# Cell 14: Add Speckle Noise
-# ==========================================
+
+#  Add Speckle Noise
+
 
 def add_speckle_noise(image, rng, sigma=0.1):
 
@@ -414,9 +406,9 @@ def add_speckle_noise(image, rng, sigma=0.1):
     return noisy_image
 
 
-# ==========================================
-# Cell 15: Add Poisson Noise
-# ==========================================
+
+#  Add Poisson Noise
+
 
 def add_poisson_noise(image, rng, levels=255):
 
@@ -444,9 +436,9 @@ def add_poisson_noise(image, rng, levels=255):
     return noisy_image
 
 
-# ==========================================
-# Cell 16: Controlled Degradation
-# ==========================================
+
+#  Controlled Degradation
+
 
 def degrade_image(image, method="gaussian", seed=42):
 
@@ -507,9 +499,9 @@ def degrade_image(image, method="gaussian", seed=42):
     return degraded_image
 
 
-# ==========================================
-# Cell 17: Mean Filter
-# ==========================================
+
+#  Mean Filter
+
 
 def apply_mean_filter(image, kernel_size=5):
 
@@ -522,9 +514,9 @@ def apply_mean_filter(image, kernel_size=5):
     return filtered_image
 
 
-# ==========================================
-# Cell 18: Gaussian Filter
-# ==========================================
+
+# Gaussian Filter
+
 
 def apply_gaussian_filter(image, kernel_size=5):
 
@@ -538,9 +530,9 @@ def apply_gaussian_filter(image, kernel_size=5):
     return filtered_image
 
 
-# ==========================================
-# Cell 19: Median Filter
-# ==========================================
+
+# Median Filter
+
 
 def apply_median_filter(image, kernel_size=5):
 
@@ -553,9 +545,9 @@ def apply_median_filter(image, kernel_size=5):
     return filtered_image
 
 
-# ==========================================
-# Cell 20: Main Function
-# ==========================================
+
+# Main Function
+
 
 def main():
 
@@ -619,9 +611,9 @@ def main():
         dataset.close()
 
 
-# ==========================================
-# Cell 21: Run Main Function
-# ==========================================
+
+# Run Main Function
+
 
 if __name__ == "__main__":
 
