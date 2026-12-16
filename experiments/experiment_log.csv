@@ -28,3 +28,13 @@ run_0026,2026-12-12 02:17:54,Salah Saber,pipeline_c,all,gaussian noise sigma=40,
 run_0027,2026-12-12 02:13:55,Omar Hany,pipeline_c,denoising,kernel_size=3,"{""kernel_size"": 3}",0,11.2654,dev_mean_iou,0.282403
 run_0028,2026-12-12 02:14:08,Omar Hany,pipeline_c,denoising,kernel_size=5,"{""kernel_size"": 5}",0,12.8268,dev_mean_iou,0.281532
 run_0029,2026-12-12 02:14:27,Omar Hany,pipeline_c,denoising,kernel_size=7,"{""kernel_size"": 7}",0,18.5164,dev_mean_iou,0.281614
+run_0030,2026-12-16 23:22:13,Firas,pipeline_c,segmentation,segmentation=global,"{""segmentation"": ""global""}",0,7.3908,dev_mean_iou,0.243105
+run_0031,2026-12-16 23:22:21,Firas,pipeline_c,segmentation,segmentation=otsu,"{""segmentation"": ""otsu""}",0,7.8209,dev_mean_iou,0.281532
+run_0032,2026-12-16 23:22:31,Firas,pipeline_c,segmentation,segmentation=adaptive,"{""segmentation"": ""adaptive""}",0,9.5113,dev_mean_iou,0.151741
+run_0033,2026-12-16 23:22:48,Firas,pipeline_c,all,reference (final pipeline),{},0,7.5215,dev_mean_iou,0.281532
+run_0034,2026-12-16 23:22:53,Firas,pipeline_c,enhancement,ablation: with vs without enhancement,"{""enhancement"": ""none""}",0,4.5899,dev_mean_iou,0.281729
+run_0035,2026-12-16 23:23:16,Firas,pipeline_c,denoising,ablation: spatial (median) vs frequency (Butterworth) smoothing,"{""denoise"": ""butterworth""}",0,23.4304,dev_mean_iou,0.281435
+run_0036,2026-12-16 23:23:21,Firas,pipeline_c,morphology,ablation: with vs without morphology,"{""op_order"": ""none"", ""fill_holes"": false, ""min_area"": 0, ""keep_largest"": false}",0,5.0294,dev_mean_iou,0.26913
+run_0037,2026-12-16 23:23:28,Firas,pipeline_c,morphology,ablation: closing then opening vs opening then closing,"{""op_order"": ""open_then_close""}",0,7.1809,dev_mean_iou,0.280423
+run_0038,2026-12-16 23:23:35,Firas,pipeline_c,segmentation,ablation: with vs without ROI (black border ignored),"{""use_roi"": false}",0,6.8792,dev_mean_iou,0.237697
+run_0039,2026-12-16 23:23:42,Firas,pipeline_c,channel,ablation: red channel vs gray,"{""channel"": ""gray""}",0,7.0495,dev_mean_iou,0.280227
