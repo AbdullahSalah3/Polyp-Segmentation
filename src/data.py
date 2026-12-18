@@ -1,620 +1,272 @@
-
 # data.py
-# Image Loading, Resizing, Splitting,
-# ِApplay Filters
+# Loading, resizing, splitting and controlled degradation of the images
+#
+#   python src/data.py              # resize data/dataset.zip (Kvasir-SEG), run once
+#   python src/data.py --external   # resize the second dataset (CVC-ClinicDB), run once
 
 
-
-# Import Libraries
-
+import argparse
+import sys
 import zipfile
+from pathlib import Path
+
 import cv2
 import numpy as np
+from sklearn.model_selection import train_test_split
 
-from pathlib import Path
-try:
-    from sklearn.model_selection import train_test_split
-except ImportError:
-    def train_test_split(arrays, test_size=0.30, random_state=42):
-        rng = np.random.RandomState(random_state)
-        n = len(arrays)
-        indices = np.arange(n)
-        rng.shuffle(indices)
-        split_idx = int(n * (1.0 - test_size))
-        train_idx = indices[:split_idx]
-        test_idx = indices[split_idx:]
-        train_items = [arrays[i] for i in train_idx]
-        test_items = [arrays[i] for i in test_idx]
-        return train_items, test_items
-
-
-# Dataset Paths
-
-# Project main folder
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
 
-# Dataset ZIP file
-DATASET_PATH = PROJECT_ROOT / "data" / "dataset.zip"
+from src.config import IMAGE_SIZE, SETTINGS, WORK_SIZE, project_path
 
-# Output folders
-IMAGES_OUTPUT = PROJECT_ROOT / "data" / "resized_dataset" / "images"
-MASKS_OUTPUT = PROJECT_ROOT / "data" / "resized_dataset" / "masks"
-
-
-#  Read ZIP Dataset
-
-def open_dataset():
-
-    # Open ZIP dataset
-    dataset = zipfile.ZipFile(DATASET_PATH, "r")
-
-    return dataset
+IMAGE_EXTENSIONS = (".jpg", ".jpeg", ".png", ".bmp")
 
 
-
-#Get Image and Mask Paths
-
-
-def get_image_mask_paths(dataset):
-
-    # Get all files inside ZIP
-    file_names = dataset.namelist()
-
-    # Supported image extensions
-    extensions = (".jpg", ".jpeg", ".png", ".bmp")
-
-    # Store image paths
-    image_paths = []
-
-    # Store mask paths
-    mask_paths = {}
-
-    for file in file_names:
-
-        # Check image extension
-        if file.lower().endswith(extensions):
-
-            # Check if file belongs to masks folder
-            if "/masks/" in file.lower() or file.lower().startswith("masks/"):
-
-                name = Path(file).stem
-                mask_paths[name] = file
-
-            # Check if file belongs to images folder
-            elif "/images/" in file.lower() or file.lower().startswith("images/"):
-
-                image_paths.append(file)
-
-    return image_paths, mask_paths
+# Loading: every image is RGB uint8 0-255, every mask is uint8 0/1
 
 
-
-#  Load Image from ZIP
-
-
-def load_image_from_zip(dataset, image_path):
-
-    # Read image bytes
-    image_bytes = dataset.read(image_path)
-
-    # Convert bytes to NumPy array
-    image_array = np.frombuffer(image_bytes, dtype=np.uint8)
-
-    # Decode image
-    image = cv2.imdecode(image_array, cv2.IMREAD_COLOR)
-
-    # Check image
+def decode_image(file_bytes, name):
+    """Decode the bytes of an image file to RGB uint8."""
+    image = cv2.imdecode(np.frombuffer(file_bytes, np.uint8), cv2.IMREAD_COLOR)
     if image is None:
-        raise ValueError(f"Could not load image: {image_path}")
-
-    # Convert BGR to RGB
-    image = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
-
-    return image
+        raise ValueError(f"Could not load image: {name}")
+    return cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
 
 
-
-# Load Ground Truth Mask from ZIP
-
-
-def load_mask_from_zip(dataset, mask_path):
-
-    # Read mask bytes
-    mask_bytes = dataset.read(mask_path)
-
-    # Convert bytes to NumPy array
-    mask_array = np.frombuffer(mask_bytes, dtype=np.uint8)
-
-    # Decode mask as grayscale
-    mask = cv2.imdecode(mask_array, cv2.IMREAD_GRAYSCALE)
-
-    # Check mask
+def decode_mask(file_bytes, name, threshold=None):
+    """Decode the bytes of a mask file to binary uint8 0/1 (1 where value > threshold)."""
+    mask = cv2.imdecode(np.frombuffer(file_bytes, np.uint8), cv2.IMREAD_GRAYSCALE)
     if mask is None:
-        raise ValueError(f"Could not load mask: {mask_path}")
-
-    # Convert mask to binary: 0 or 1
-    mask = (mask > 0).astype(np.uint8)
-
-    return mask
+        raise ValueError(f"Could not load mask: {name}")
+    if threshold is None:
+        threshold = SETTINGS["ground_truth_threshold"]
+    return (mask > threshold).astype(np.uint8)
 
 
-
-#  Resize Images and Masks
-
-
-def resize_dataset(dataset, image_paths, mask_paths, size=(512, 512)):
-
-    # Create output folders
-    IMAGES_OUTPUT.mkdir(parents=True, exist_ok=True)
-    MASKS_OUTPUT.mkdir(parents=True, exist_ok=True)
-
-    # Count saved images and masks
-    image_count = 0
-    mask_count = 0
-
-    for image_path in image_paths:
-
-        # Get image name
-        name = Path(image_path).stem
-
-        # Load original image
-        image = load_image_from_zip(dataset, image_path)
-
-        # Resize image
-        resized_image = cv2.resize(
-            image,
-            size,
-            interpolation=cv2.INTER_AREA
-        )
-
-        # Convert RGB to BGR before saving
-        resized_image = cv2.cvtColor(
-            resized_image,
-            cv2.COLOR_RGB2BGR
-        )
-
-        # Save resized image
-        cv2.imwrite(
-            str(IMAGES_OUTPUT / f"{name}.png"),
-            resized_image
-        )
-
-        image_count += 1
-
-        # Check if corresponding mask exists
-        if name in mask_paths:
-
-            # Load original mask
-            mask = load_mask_from_zip(
-                dataset,
-                mask_paths[name]
-            )
-
-            # Resize mask using Nearest Neighbor
-            resized_mask = cv2.resize(
-                mask,
-                size,
-                interpolation=cv2.INTER_NEAREST
-            )
-
-            # Save resized mask
-            cv2.imwrite(
-                str(MASKS_OUTPUT / f"{name}.png"),
-                resized_mask * 255
-            )
-
-            mask_count += 1
-
-    print("Resizing Completed!")
-    print("Images Saved:", image_count)
-    print("Masks Saved:", mask_count)
+def load_image(path):
+    """Load an image file as RGB uint8."""
+    return decode_image(Path(path).read_bytes(), path)
 
 
+def load_ground_truth(path):
+    """Load a ground-truth mask file as uint8 0/1."""
+    return decode_mask(Path(path).read_bytes(), path)
 
-# Get Resized Image-Mask Pairs
+
+def resize_image(image, size=IMAGE_SIZE):
+    """Resize an image to (width, height) with area interpolation."""
+    return cv2.resize(image, size, interpolation=cv2.INTER_AREA)
 
 
-def get_image_mask_pairs():
+def resize_mask(mask, size=IMAGE_SIZE):
+    """Resize a mask to (width, height); nearest neighbour keeps it binary."""
+    return cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST)
 
-    # Get image files
-    image_files = sorted(IMAGES_OUTPUT.glob("*.png"))
 
-    # Get mask files
-    mask_files = sorted(MASKS_OUTPUT.glob("*.png"))
+# Preparing the datasets: every image and mask is saved as a PNG of IMAGE_SIZE
 
-    # Create mask dictionary
-    mask_dict = {
-        mask.stem: mask
-        for mask in mask_files
-    }
 
-    # Match images with masks
-    pairs = []
+def save_image(image, path):
+    """Resize an RGB image and save it as PNG."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), cv2.cvtColor(resize_image(image), cv2.COLOR_RGB2BGR))
 
-    for image_path in image_files:
 
-        name = image_path.stem
+def save_mask(mask, path):
+    """Resize a 0/1 mask and save it as a 0/255 PNG."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    cv2.imwrite(str(path), resize_mask(mask) * 255)
 
-        if name in mask_dict:
 
-            pairs.append(
-                (image_path, mask_dict[name])
-            )
+def resize_dataset():
+    """Read dataset.zip (Kvasir-SEG) and save every image and mask at IMAGE_SIZE."""
+    images_dir, masks_dir = project_path("images"), project_path("masks")
+    counts = {"images": 0, "masks": 0}
+    with zipfile.ZipFile(project_path("dataset_zip")) as archive:
+        for name in archive.namelist():
+            path = Path(name)
+            if path.suffix.lower() not in IMAGE_EXTENSIONS:
+                continue
+            folder = path.parent.name.lower()
+            if folder == "images":
+                save_image(decode_image(archive.read(name), name),
+                           images_dir / f"{path.stem}.png")
+            elif folder == "masks":
+                save_mask(decode_mask(archive.read(name), name),
+                          masks_dir / f"{path.stem}.png")
+            else:
+                continue
+            counts[folder] += 1
+    return counts
 
+
+def prepare_external_dataset():
+    """
+    Resize the second dataset (CVC-ClinicDB) exactly like Kvasir-SEG. It is only used
+    for evaluation: no setting or model is changed for it.
+    """
+    external = SETTINGS["external"]
+    source = project_path("external_source")
+    images_dir, masks_dir = project_path("external_images"), project_path("external_masks")
+    images = sorted((source / external["image_folder"]).glob("*.png"))
+    if not images:
+        raise FileNotFoundError(f"No images in {source}. See data/README.md")
+    for image_path in images:
+        mask_path = source / external["mask_folder"] / image_path.name
+        # Some masks have gray edges, so they are thresholded before resizing
+        mask = decode_mask(mask_path.read_bytes(), mask_path, external["mask_threshold"])
+        name = f"cvc_{int(image_path.stem):03d}.png"
+        save_image(load_image(image_path), images_dir / name)
+        save_mask(mask, masks_dir / name)
+    return len(images)
+
+
+def get_image_mask_pairs(images_dir=None, masks_dir=None, command="python src/data.py"):
+    """Return sorted (image path, mask path) pairs of a resized dataset (Kvasir-SEG)."""
+    images_dir = images_dir or project_path("images")
+    masks_dir = masks_dir or project_path("masks")
+    pairs = [
+        (image, masks_dir / image.name)
+        for image in sorted(images_dir.glob("*.png"))
+        if (masks_dir / image.name).exists()
+    ]
+    if not pairs:
+        raise FileNotFoundError(f"No resized images found. Run: {command}")
     return pairs
 
 
-
-#  Load Resized Image
-
-
-def load_image(image_path):
-
-    # Read image
-    image = cv2.imread(str(image_path))
-
-    # Check image
-    if image is None:
-        raise ValueError(f"Could not load image: {image_path}")
-
-    # Convert BGR to RGB
-    image = cv2.cvtColor(
-        image,
-        cv2.COLOR_BGR2RGB
+def get_external_pairs():
+    """Return the (image path, mask path) pairs of the second dataset."""
+    return get_image_mask_pairs(
+        project_path("external_images"), project_path("external_masks"),
+        "python src/data.py --external",
     )
 
-    return image
+
+# Splitting: dev 70 % / test 30 %; D and F divide dev again into train / val
 
 
-
-# Load Resized Ground Truth
-
-
-def load_ground_truth(mask_path):
-
-    # Read mask as grayscale
-    mask = cv2.imread(
-        str(mask_path),
-        cv2.IMREAD_GRAYSCALE
+def split_dev_test():
+    """Return the fixed (development, test) pairs used by every pipeline."""
+    split = SETTINGS["split"]
+    return train_test_split(
+        get_image_mask_pairs(), test_size=split["test_fraction"],
+        random_state=split["seed"],
     )
 
-    # Check mask
-    if mask is None:
-        raise ValueError(f"Could not load mask: {mask_path}")
 
-    # Convert mask to binary: 0 or 1
-    mask = (mask > 0).astype(np.uint8)
-
-    return mask
-
-
-
-# Split Dataset
+def image_fingerprints(pairs):
+    """Return one zero-mean, unit-length 32x32 gray thumbnail (row) per image."""
+    rows = []
+    for image_path, _ in pairs:
+        gray = cv2.cvtColor(load_image(image_path), cv2.COLOR_RGB2GRAY)
+        row = resize_image(gray, (32, 32)).astype(np.float64).ravel()
+        row -= row.mean()
+        rows.append(row / max(np.linalg.norm(row), 1e-12))
+    return np.array(rows)
 
 
-def split_dataset(pairs, test_size=0.30, random_state=42):
+def drop_near_duplicates(pairs, reference_pairs):
+    """Remove every image that is almost identical to a reference image."""
+    similarity = image_fingerprints(pairs) @ image_fingerprints(reference_pairs).T
+    limit = SETTINGS["split"]["duplicate_similarity"]
+    return [pair for pair, row in zip(pairs, similarity) if row.max() <= limit]
 
-    # Get training and testing data
-    train_pairs, test_pairs = train_test_split(
-        pairs,
-        test_size=test_size,
-        random_state=random_state
+
+def split_train_val():
+    """
+    Divide the development set into (train, val) pairs for Pipelines D and F.
+    To avoid leakage, development images that copy a test image are dropped first,
+    then training images that copy a validation image.
+    """
+    dev_pairs, test_pairs = split_dev_test()
+    split = SETTINGS["split"]
+    train_pairs, val_pairs = train_test_split(
+        drop_near_duplicates(dev_pairs, test_pairs),
+        test_size=split["val_fraction"], random_state=split["seed"],
     )
-
-    return train_pairs, test_pairs
-
+    return drop_near_duplicates(train_pairs, val_pairs), val_pairs
 
 
-# Add Gaussian Noise
+def load_work_arrays(pairs):
+    """Load images (N,H,W,3 uint8) and masks (N,H,W uint8 0/1) at WORK_SIZE."""
+    images = [resize_image(load_image(image), WORK_SIZE) for image, _ in pairs]
+    masks = [resize_mask(load_ground_truth(mask), WORK_SIZE) for _, mask in pairs]
+    return np.stack(images), np.stack(masks)
 
 
-def add_gaussian_noise(image, rng, mean=0, sigma=25):
-
-    # Convert image to float
-    image_float = image.astype(np.float32)
-
-    # Generate Gaussian noise
-    noise = rng.normal(
-        loc=mean,
-        scale=sigma,
-        size=image.shape
-    )
-
-    # Add noise to image
-    noisy_image = image_float + noise
-
-    # Keep values between 0 and 255
-    noisy_image = np.clip(
-        noisy_image,
-        0,
-        255
-    )
-
-    # Convert back to uint8
-    noisy_image = noisy_image.astype(np.uint8)
-
-    return noisy_image
+# Controlled degradation (fixed random seed)
 
 
-
-#  Add Salt and Pepper Noise
+def add_gaussian_noise(image, rng, sigma=25):
+    """Add zero-mean Gaussian noise: g = f + n."""
+    noise = rng.normal(0, sigma, image.shape)
+    return np.clip(image.astype(np.float32) + noise, 0, 255).astype(np.uint8)
 
 
 def add_salt_pepper_noise(image, rng, amount=0.05):
-
-    # Copy original image
-    noisy_image = image.copy()
-
-    # Get image dimensions
+    """Turn a fraction of the pixels white (first half) or black (second half)."""
+    noisy = image.copy()
     height, width = image.shape[:2]
-
-    # Calculate number of noisy pixels
-    num_pixels = int(amount * height * width)
-
-    # Select random pixel positions
-    positions = rng.choice(
-        height * width,
-        size=num_pixels,
-        replace=False
-    )
-
-    # Flatten image pixels
-    flat_image = noisy_image.reshape(-1, image.shape[2])
-
-    # Half pixels become white (Salt)
-    salt_pixels = positions[:num_pixels // 2]
-
-    flat_image[salt_pixels] = 255
-
-    # Remaining pixels become black (Pepper)
-    pepper_pixels = positions[num_pixels // 2:]
-
-    flat_image[pepper_pixels] = 0
-
-    return noisy_image
-
-
-
-#  Add Speckle Noise
+    count = int(amount * height * width)
+    positions = rng.choice(height * width, size=count, replace=False)
+    flat = noisy.reshape(height * width, -1)
+    flat[positions[:count // 2]] = 255
+    flat[positions[count // 2:]] = 0
+    return noisy
 
 
 def add_speckle_noise(image, rng, sigma=0.1):
-
-    # Convert image to float
-    image_float = image.astype(np.float32)
-
-    # Generate Gaussian noise
-    noise = rng.normal(
-        loc=0,
-        scale=sigma,
-        size=image.shape
-    )
-
-    # Apply multiplicative noise
-    noisy_image = image_float + (image_float * noise)
-
-    # Keep values between 0 and 255
-    noisy_image = np.clip(
-        noisy_image,
-        0,
-        255
-    )
-
-    # Convert back to uint8
-    noisy_image = noisy_image.astype(np.uint8)
-
-    return noisy_image
-
-
-
-#  Add Poisson Noise
+    """Add multiplicative noise: g = f + f * n."""
+    values = image.astype(np.float32)
+    noisy = values + values * rng.normal(0, sigma, image.shape)
+    return np.clip(noisy, 0, 255).astype(np.uint8)
 
 
 def add_poisson_noise(image, rng, levels=255):
-
-    # Normalize image between 0 and 1
-    image_float = image.astype(np.float32) / 255.0
-
-    # Generate Poisson noise
-    noisy_image = rng.poisson(
-        image_float * levels
-    ) / levels
-
-    # Convert back to range 0 to 255
-    noisy_image = noisy_image * 255
-
-    # Keep values between 0 and 255
-    noisy_image = np.clip(
-        noisy_image,
-        0,
-        255
-    )
-
-    # Convert back to uint8
-    noisy_image = noisy_image.astype(np.uint8)
-
-    return noisy_image
+    """Replace every pixel by a Poisson count; fewer levels give more noise."""
+    noisy = rng.poisson(image.astype(np.float32) / 255.0 * levels) / levels
+    return np.clip(noisy * 255, 0, 255).astype(np.uint8)
 
 
-
-#  Controlled Degradation
-
-
-def degrade_image(image, method="gaussian", seed=42):
-
-    # Create random generator with fixed seed
-    rng = np.random.default_rng(seed)
-
-    # Gaussian Noise
-    if method == "gaussian":
-
-        degraded_image = add_gaussian_noise(
-            image,
-            rng,
-            mean=0,
-            sigma=25
-        )
-
-    # Salt and Pepper Noise
-    elif method == "salt_pepper":
-
-        degraded_image = add_salt_pepper_noise(
-            image,
-            rng,
-            amount=0.05
-        )
-
-    # Speckle Noise
-    elif method == "speckle":
-
-        degraded_image = add_speckle_noise(
-            image,
-            rng,
-            sigma=0.1
-        )
-
-    # Poisson Noise
-    elif method == "poisson":
-
-        degraded_image = add_poisson_noise(
-            image,
-            rng,
-            levels=255
-        )
-
-    # Gaussian Blur (Additional degradation)
-    elif method == "blur":
-
-        degraded_image = apply_gaussian_filter(
-            image,
-            kernel_size=5
-        )
-
-    else:
-
-        raise ValueError(
-            "Method must be: gaussian, salt_pepper, speckle, poisson, or blur"
-        )
-
-    return degraded_image
-
-
-
-#  Mean Filter
-
-
-def apply_mean_filter(image, kernel_size=5):
-
-    # Apply Mean Filter
-    filtered_image = cv2.blur(
-        image,
-        (kernel_size, kernel_size)
-    )
-
-    return filtered_image
-
-
-
-# Gaussian Filter
-
-
-def apply_gaussian_filter(image, kernel_size=5):
-
-    # Apply Gaussian Filter
-    filtered_image = cv2.GaussianBlur(
-        image,
-        (kernel_size, kernel_size),
-        0
-    )
-
-    return filtered_image
-
-
-
-# Median Filter
-
-
-def apply_median_filter(image, kernel_size=5):
-
-    # Apply Median Filter
-    filtered_image = cv2.medianBlur(
-        image,
-        kernel_size
-    )
-
-    return filtered_image
-
-
-
-# Main Function
+def degrade_image(image, noise_type="gaussian", level="medium", seed=42):
+    """
+    Return a degraded copy of an image.
+    noise_type: gaussian, salt_pepper, speckle, poisson or blur; level: low, medium or
+    high. The strength of every level is in configs/settings.json.
+    """
+    levels = SETTINGS["degradation"]
+    if noise_type not in levels or level not in levels[noise_type]:
+        raise ValueError(f"Unknown degradation: {noise_type}, {level}")
+    strength = levels[noise_type][level]
+    if noise_type == "blur":
+        return cv2.GaussianBlur(image, (strength, strength), 0)
+    add_noise = {
+        "gaussian": add_gaussian_noise,
+        "salt_pepper": add_salt_pepper_noise,
+        "speckle": add_speckle_noise,
+        "poisson": add_poisson_noise,
+    }[noise_type]
+    return add_noise(image, np.random.default_rng(seed), strength)
 
 
 def main():
-
-    # Open dataset
-    dataset = open_dataset()
-
-    try:
-
-        # Get image and mask paths
-        image_paths, mask_paths = get_image_mask_paths(dataset)
-
-        print("Total Images:", len(image_paths))
-        print("Total Masks:", len(mask_paths))
-
-        # Resize images and masks
-        resize_dataset(
-            dataset,
-            image_paths,
-            mask_paths,
-            size=(512, 512)
-        )
-
-        # Get image-mask pairs
-        pairs = get_image_mask_pairs()
-
-        print("Total Matched Pairs:", len(pairs))
-
-        # Split dataset
-        train_pairs, test_pairs = split_dataset(pairs)
-
-        # Load one sample
-        if len(train_pairs) > 0:
-
-            image_path, mask_path = train_pairs[0]
-
-            image = load_image(image_path)
-            mask = load_ground_truth(mask_path)
-
-            # Apply Gaussian Noise
-            noisy_image = degrade_image(
-                image,
-                method="gaussian",
-                seed=42
-            )
-
-            # Apply restoration filters
-            mean_image = apply_mean_filter(noisy_image)
-
-            gaussian_image = apply_gaussian_filter(noisy_image)
-
-            median_image = apply_median_filter(noisy_image)
-
-            # Print image information
-            print("Image Shape:", image.shape)
-            print("Mask Shape:", mask.shape)
-            print("Noisy Image Shape:", noisy_image.shape)
-
-    finally:
-
-        # Close ZIP dataset
-        dataset.close()
-
-
-
-# Run Main Function
+    """Resize a dataset and print its size."""
+    parser = argparse.ArgumentParser(description="Prepare the datasets")
+    parser.add_argument("--external", action="store_true",
+                        help="prepare the second dataset (CVC-ClinicDB) instead")
+    if parser.parse_args().external:
+        count = prepare_external_dataset()
+        print(f"Saved {count} images and masks of {SETTINGS['external']['name']}")
+        return
+    counts = resize_dataset()
+    print(f"Saved {counts['images']} images and {counts['masks']} masks")
+    dev_pairs, test_pairs = split_dev_test()
+    train_pairs, val_pairs = split_train_val()
+    print(f"Development: {len(dev_pairs)} (train {len(train_pairs)}, "
+          f"val {len(val_pairs)}) | test: {len(test_pairs)}")
 
 
 if __name__ == "__main__":
-
     main()
