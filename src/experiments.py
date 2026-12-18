@@ -1,29 +1,20 @@
 # experiments.py
-# Section 3.5: parameter studies, ablation studies and noise robustness
-# All runs use the DEVELOPMENT set only and are logged in experiments/experiment_log.csv
+# Parameter studies, ablation studies, noise robustness and the restoration (PSNR) study
 #
-# Omar Hany
-# python src\experiments.py --author "Omar Hany" --study kernel
+#   python src/experiments.py --author "Name" --study kernel
+#   python src/experiments.py --author "Name" --study all
+#
+# Every study is defined in configs/experiments.json and uses the DEVELOPMENT set only;
+# the studies of the final pipeline (final_noise, object_choice) use its validation
+# part, because D and F learned from the rest of it.
+# Each run is one row of experiments/experiment_log.csv; the restoration study writes
+# experiments/restoration.csv
 
-# Omar Ehab
-# python src\experiments.py --author "Omar Ehab" --study cutoff
-
-# Abdullah Salah
-# python src\experiments.py --author "Abdullah Salah" --study se
-
-# Firas
-# python src\experiments.py --author "Firas" --study threshold
-# python src\experiments.py --author "Firas" --study ablations
-
-# Salah Saber
-# python src\experiments.py --author "Salah Saber" --study noise
-
-# Studies: kernel, cutoff, threshold, se, ablations, noise, all
 
 import argparse
-import json
 import sys
 import time
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -32,148 +23,263 @@ PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from src.config import CONFIG_C
-from src.data import add_gaussian_noise, load_ground_truth, load_image
-from src.evaluate import log_experiment_run
-from src.metrics import calculate_iou
-from src.Pipeline_a import pipeline_c, prepare_dataset_split
+from src import restoration
+from src.config import CONFIG_DIR, SETTINGS, project_path, read_json
+from src.data import (
+    add_gaussian_noise,
+    degrade_image,
+    load_ground_truth,
+    load_image,
+    split_dev_test,
+    split_train_val,
+)
+from src.enhancement import gaussian_smoothing
+from src.experiment_log import log_experiment, save_csv
+from src.frequency import apply_frequency_filter
+from src.metrics import calculate_iou, calculate_mse, calculate_psnr
+from src.pipeline import PIPELINES
 
-# Fixed reference configuration: the final pipeline (Pipeline C).
-# Every run below changes ONE factor of it and keeps everything else fixed.
-REFERENCE = dict(CONFIG_C)
-
-# One-factor-at-a-time parameter studies: (stage, factor, values)
-PARAMETER_STUDIES = {
-    "kernel": ("denoising", "kernel_size", [3, 5, 7]),
-    "cutoff": ("frequency", "cutoff_d0", [30.0, 60.0, 90.0]),
-    "threshold": ("segmentation", "segmentation", ["global", "otsu", "adaptive"]),
-    "se_size": ("morphology", "se_size", [5, 9, 15]),
-    "se_shape": ("morphology", "se_shape", ["ellipse", "rect"]),
-}
-
-# Ablation studies: each answers one question; "changes" is what differs
-# from the reference configuration
-ABLATIONS = [
-    ("with vs without enhancement", "enhancement",
-     {"enhancement": "none"}),
-    ("spatial (median) vs frequency (Butterworth) smoothing", "denoising",
-     {"denoise": "butterworth"}),
-    ("with vs without morphology", "morphology",
-     {"op_order": "none", "fill_holes": False, "min_area": 0, "keep_largest": False}),
-    ("closing then opening vs opening then closing", "morphology",
-     {"op_order": "open_then_close"}),
-    ("with vs without ROI (black border ignored)", "segmentation",
-     {"use_roi": False}),
-    ("red channel vs gray", "channel",
-     {"channel": "gray"}),
-]
-
-NOISE_SIGMAS = [10, 25, 40]   # Gaussian noise levels (standard deviation, gray levels)
-NOISE_SEEDS = [0, 1, 2]       # random seeds for each noise level
+STUDIES = read_json(CONFIG_DIR / "experiments.json")
+REFERENCE = STUDIES["reference"]
 
 
-def load_dev_set(limit=None):
-    """Load the development images and masks once (RGB uint8, binary 0/1)."""
-    dev_pairs, _ = prepare_dataset_split()
-    if limit:
-        dev_pairs = dev_pairs[:limit]
-    return [(load_image(img), load_ground_truth(mask)) for img, mask in dev_pairs]
+# Studies of the reference pipeline: one factor changes, everything else stays fixed
 
 
-def evaluate_config(data, config, noise_sigma=None, seed=0):
+def mean_iou(data, changes, sigma=None, seed=0, pipeline=REFERENCE):
     """
-    Run Pipeline C with one configuration on all images.
-    If noise_sigma is given, Gaussian noise with a fixed seed is added first.
-    Returns (mean IoU, total processing time in seconds).
+    Run a pipeline (the reference by default) with some changed parameters on all
+    images, optionally after adding Gaussian noise. Returns (mean IoU, seconds).
     """
     rng = np.random.default_rng(seed)
-    ious = []
     start = time.perf_counter()
-    for image, ground_truth in data:
-        if noise_sigma is not None:
-            image = add_gaussian_noise(image, rng, sigma=noise_sigma)
-        ious.append(calculate_iou(pipeline_c(image, config)["mask"], ground_truth))
+    ious = []
+    for image, truth in data:
+        if sigma is not None:
+            image = add_gaussian_noise(image, rng, sigma)
+        ious.append(calculate_iou(PIPELINES[pipeline](image, changes)["mask"], truth))
     return float(np.mean(ious)), time.perf_counter() - start
 
 
-def log_run(author, stage, method, changes, seed, seconds, iou, metric="dev_mean_iou"):
-    """Write one row to experiments/experiment_log.csv."""
-    log_experiment_run(
-        author=author, pipeline="pipeline_c", stage=stage, method=method,
-        parameters=json.dumps(changes), random_seed=seed,
-        processing_time_s=seconds, metric_name=metric, metric_value=iou,
-    )
-
-
 def run_parameter_study(name, data, author):
-    """Change one factor of the reference configuration, one value at a time."""
-    stage, factor, values = PARAMETER_STUDIES[name]
-    base = dict(REFERENCE)
-    if factor == "cutoff_d0":
-        base["denoise"] = "butterworth"   # D0 only matters for the frequency filter
-    print(f"\n[{name}] {factor} (stage: {stage}), everything else fixed")
-    for value in values:
-        changes = {factor: value}
-        if factor == "cutoff_d0":
-            changes["denoise"] = "butterworth"
-        iou, seconds = evaluate_config(data, {**base, factor: value})
-        log_run(author, stage, f"{factor}={value}", changes, 0, seconds, iou)
-        print(f"  {factor} = {value!s:<9} IoU {iou:.4f}  ({seconds:.1f} s)")
+    """Try every value of one parameter."""
+    study = STUDIES["parameter_studies"][name]
+    print(f"\n[{name}] {study['factor']}")
+    for value in study["values"]:
+        changes = {study["factor"]: value, **study.get("fixed", {})}
+        score, seconds = mean_iou(data, changes)
+        log_experiment(
+            author, REFERENCE, study["stage"], f"{study['factor']}={value}", changes, 0,
+            seconds, "dev_mean_iou", score,
+        )
+        print(f"  {value!s:<16} IoU {score:.4f}  ({seconds:.1f} s)")
 
 
 def run_ablations(data, author):
-    """Answer each ablation question by comparing the reference with one change."""
-    reference_iou, reference_s = evaluate_config(data, REFERENCE)
-    log_run(author, "all", "reference (final pipeline)", {}, 0, reference_s, reference_iou)
-    print(f"\n[ablations] reference (final pipeline) IoU {reference_iou:.4f}")
-    for question, stage, changes in ABLATIONS:
-        iou, seconds = evaluate_config(data, {**REFERENCE, **changes})
-        log_run(author, stage, f"ablation: {question}", changes, 0, seconds, iou)
-        print(
-            f"  {question:<55} reference {reference_iou:.4f} | changed {iou:.4f}"
-            f" | difference {reference_iou - iou:+.4f}"
-        )
+    """Answer every ablation question by comparing the reference with one change."""
+    reference, seconds = mean_iou(data, {})
+    log_experiment(author, REFERENCE, "all", "reference", {}, 0, seconds,
+                   "dev_mean_iou", reference)
+    print(f"\n[ablations] reference IoU {reference:.4f}")
+    for ablation in STUDIES["ablations"]:
+        question, changes = ablation["question"], ablation["changes"]
+        score, seconds = mean_iou(data, changes)
+        log_experiment(author, REFERENCE, ablation["stage"], f"ablation: {question}",
+                       changes, 0, seconds, "dev_mean_iou", score)
+        print(f"  {question:<55} IoU {score:.4f} ({score - reference:+.4f})")
 
 
 def run_noise_study(data, author):
-    """Final pipeline at 3 Gaussian noise levels x 3 seeds: mean +/- std over seeds."""
-    print("\n[noise] final pipeline, Gaussian noise, 3 levels x 3 seeds")
-    for sigma in NOISE_SIGMAS:
-        ious = []
-        for seed in NOISE_SEEDS:
-            iou, seconds = evaluate_config(data, REFERENCE, noise_sigma=sigma, seed=seed)
-            log_run(author, "all", f"gaussian noise sigma={sigma}",
-                    {"noise": "gaussian", "sigma": sigma}, seed, seconds, iou)
-            ious.append(iou)
-        print(f"  sigma = {sigma:<3} IoU {np.mean(ious):.4f} +/- {np.std(ious):.4f}")
+    """Gaussian noise at 3 levels x 3 seeds: mean +/- standard deviation over seeds."""
+    print("\n[noise]")
+    settings = STUDIES["noise_robustness"]
+    for sigma in settings["sigmas"]:
+        scores = []
+        for seed in settings["seeds"]:
+            score, seconds = mean_iou(data, {}, sigma, seed)
+            log_experiment(author, REFERENCE, "all", f"gaussian noise sigma={sigma}",
+                           {"noise": "gaussian", "sigma": sigma}, seed, seconds,
+                           "dev_mean_iou", score)
+            scores.append(score)
+        print(f"  sigma {sigma:<3} IoU {np.mean(scores):.4f} +/- {np.std(scores):.4f}")
+
+
+# Studies of the final pipeline: on the validation images, because D and F learned
+# from the rest of the development set
+
+
+def run_final_noise_study(data, author):
+    """
+    Noise robustness of the final pipeline (and of the reference for comparison):
+    Gaussian noise at 3 levels x 3 seeds, mean +/- standard deviation over seeds.
+    """
+    settings = STUDIES["noise_robustness"]
+    final = read_json(CONFIG_DIR / "final.json")["pipeline"]
+    rows = []
+    variants = [(final, {}), (REFERENCE, {})]
+    if final == "pipeline_f":    # proposed fix: median filter before the U-Net
+        variants.insert(1, (final, {"prefilter": True}))
+    for pipeline, changes in variants:
+        variant = pipeline + (" + median prefilter" if changes else "")
+        print(f"\n[final_noise] {variant}")
+        clean, seconds = mean_iou(data, changes, pipeline=pipeline)
+        log_experiment(author, pipeline, "all", "no noise (validation)", changes, 0,
+                       seconds, "val_mean_iou", clean)
+        rows.append({"variant": variant, "sigma": 0, "seed": "-", "val_mean_iou": clean})
+        print(f"  sigma 0   IoU {clean:.4f}")
+        for sigma in settings["sigmas"]:
+            scores = []
+            for seed in settings["seeds"]:
+                score, seconds = mean_iou(data, changes, sigma, seed, pipeline)
+                log_experiment(author, pipeline, "all", f"gaussian noise sigma={sigma}",
+                               {"noise": "gaussian", "sigma": sigma, **changes}, seed,
+                               seconds, "val_mean_iou", score)
+                rows.append({"variant": variant, "sigma": sigma, "seed": seed,
+                             "val_mean_iou": score})
+                scores.append(score)
+            print(f"  sigma {sigma:<3} IoU {np.mean(scores):.4f} "
+                  f"+/- {np.std(scores):.4f}")
+    save_csv(rows, project_path("experiments") / "noise_final.csv")
+
+
+def run_object_choice_study(data, author):
+    """
+    Failure fix of the final pipeline: keep the most confident object instead of the
+    largest one (the most common failure is a large false object, e.g. in the inset).
+    """
+    final = read_json(CONFIG_DIR / "final.json")["pipeline"]
+    print(f"\n[object_choice] {final}")
+    for choice in ("largest", "confident"):
+        changes = {"object_choice": choice}
+        score, seconds = mean_iou(data, changes, pipeline=final)
+        log_experiment(author, final, "morphology", f"failure fix: object_choice={choice}",
+                       changes, 0, seconds, "val_mean_iou", score)
+        print(f"  {choice:<10} IoU {score:.4f}  ({seconds:.1f} s)")
+
+
+# Restoration study: MSE and PSNR per filter, noise type and noise level
+
+
+def restoration_filters():
+    """Return {name: function} of every spatial and frequency-domain filter compared."""
+    settings = STUDIES["restoration"]
+    size = settings["kernel_size"]
+    filters = {
+        "unprocessed": np.copy,
+        "median": partial(restoration.median_filter, kernel_size=size),
+        "arithmetic mean": partial(restoration.arithmetic_mean_filter, kernel_size=size),
+        "gaussian": partial(gaussian_smoothing, kernel_size=size),
+        "geometric mean": partial(restoration.geometric_mean_filter, kernel_size=size),
+        "harmonic mean": partial(restoration.harmonic_mean_filter, kernel_size=size),
+        "contraharmonic Q=1.5": partial(
+            restoration.contraharmonic_mean_filter, kernel_size=size, q=1.5
+        ),
+        "contraharmonic Q=-1.5": partial(
+            restoration.contraharmonic_mean_filter, kernel_size=size, q=-1.5
+        ),
+        "max": partial(restoration.max_filter, kernel_size=size),
+        "min": partial(restoration.min_filter, kernel_size=size),
+        "midpoint": partial(restoration.midpoint_filter, kernel_size=size),
+        "alpha-trimmed d=2": partial(
+            restoration.alpha_trimmed_mean_filter, kernel_size=size, d=2
+        ),
+    }
+    for family in ("ideal", "butterworth", "gaussian"):
+        for cutoff in settings["cutoffs"]:
+            filters[f"{family} low-pass D0={cutoff}"] = partial(
+                apply_frequency_filter, family=family, cutoff_d0=cutoff,
+                order=settings["butterworth_order"],
+            )
+    return filters
+
+
+def compare_filters(images, filters, noise_type, level):
+    """Return one row per filter: MSE and PSNR, mean and std over the seeds."""
+    seeds = STUDIES["restoration"]["seeds"]
+    rows = []
+    for name, function in filters.items():
+        mse, psnr, seconds = [], [], 0.0
+        for seed in seeds:
+            scores = []
+            for i, image in enumerate(images):
+                degraded = degrade_image(image, noise_type, level, seed + i)
+                start = time.perf_counter()
+                restored = function(degraded)
+                seconds += time.perf_counter() - start
+                scores.append(
+                    (calculate_mse(image, restored), calculate_psnr(image, restored))
+                )
+            seed_mse, seed_psnr = np.mean(scores, axis=0)
+            mse.append(seed_mse)
+            psnr.append(seed_psnr)
+        rows.append({
+            "noise_type": noise_type, "level": level, "filter": name,
+            "mse_mean": float(np.mean(mse)), "mse_std": float(np.std(mse)),
+            "psnr_mean": float(np.mean(psnr)), "psnr_std": float(np.std(psnr)),
+            "time_ms": 1000.0 * seconds / (len(seeds) * len(images)),
+            "images": len(images), "seeds": len(seeds),
+        })
+    return rows
+
+
+def run_restoration_study(pairs):
+    """Compare all filters on noisy images, and the Wiener filter on blurred images."""
+    settings = STUDIES["restoration"]
+    images = [load_image(image) for image, _ in pairs[:settings["images"]]]
+    filters, rows = restoration_filters(), []
+    print(f"\n[restoration] {len(images)} images, best filter per noise type and level")
+    for noise_type in settings["noise_types"]:
+        for level in settings["levels"]:
+            rows += compare_filters(images, filters, noise_type, level)
+            best = max(rows[-len(filters):], key=lambda row: row["psnr_mean"])
+            print(f"  {noise_type:<12} {level:<7} {best['filter']:<28} "
+                  f"{best['psnr_mean']:.2f} dB (unprocessed "
+                  f"{rows[-len(filters)]['psnr_mean']:.2f} dB)", flush=True)
+    for level, size in SETTINGS["degradation"]["blur"].items():
+        wiener = partial(restoration.wiener_filter, psf=restoration.gaussian_psf(size),
+                         k=settings["wiener_k"])
+        rows += compare_filters(
+            images, {"unprocessed": np.copy, "wiener": wiener}, "blur", level
+        )
+    save_csv(rows, project_path("experiments") / "restoration.csv")
+
+
+def load_pairs(pairs):
+    """Load (image, ground truth) arrays of a list of file pairs."""
+    return [(load_image(image), load_ground_truth(mask)) for image, mask in pairs]
 
 
 def main():
-    """Run the chosen study on the development set and log every run."""
-    parser = argparse.ArgumentParser(description="Run experiments on the dev set")
+    """Run the chosen studies (development set; final-pipeline studies on val)."""
+    dev_names = [*STUDIES["parameter_studies"], "ablations", "noise", "restoration"]
+    val_names = ["final_noise", "object_choice"]
+    names = [*dev_names, *val_names]
+    parser = argparse.ArgumentParser(description="Run experiments on the development set")
     parser.add_argument("--author", required=True, help="team member running it")
-    parser.add_argument(
-        "--study", default="all",
-        choices=["kernel", "cutoff", "threshold", "se", "ablations", "noise", "all"],
-    )
-    parser.add_argument("--limit", type=int, help="use only the first N dev images")
+    parser.add_argument("--study", nargs="+", default=["all"], choices=[*names, "all"])
     args = parser.parse_args()
 
-    data = load_dev_set(args.limit)
-    print(f"Development images: {len(data)} | author: {args.author}")
-
-    studies = ["kernel", "cutoff", "threshold", "se", "ablations", "noise"]
-    for study in studies if args.study == "all" else [args.study]:
-        if study == "se":
-            run_parameter_study("se_size", data, args.author)
-            run_parameter_study("se_shape", data, args.author)
-        elif study == "ablations":
+    dev_pairs, _ = split_dev_test()
+    selected = names if "all" in args.study else args.study
+    if set(selected) & (set(dev_names) - {"restoration"}):
+        data = load_pairs(dev_pairs)
+        print(f"Development images: {len(data)}")
+    if set(selected) & set(val_names):
+        val_data = load_pairs(split_train_val()[1])
+        print(f"Validation images: {len(val_data)}")
+    for name in selected:
+        if name == "ablations":
             run_ablations(data, args.author)
-        elif study == "noise":
+        elif name == "noise":
             run_noise_study(data, args.author)
+        elif name == "restoration":
+            run_restoration_study(dev_pairs)
+        elif name == "final_noise":
+            run_final_noise_study(val_data, args.author)
+        elif name == "object_choice":
+            run_object_choice_study(val_data, args.author)
         else:
-            run_parameter_study(study, data, args.author)
-    print("\nAll runs logged in experiments/experiment_log.csv")
+            run_parameter_study(name, data, args.author)
 
 
 if __name__ == "__main__":

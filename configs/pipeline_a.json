@@ -8,11 +8,10 @@
         "exclude_highlights": false,
         "highlight_thresh": 230,
         "enhancement": "stretch",
-        "threshold": "otsu",
+        "gamma": 0.6,
         "clip_limit": 2.0,
-        "tile_grid_size": [
-            8,
-            8
-        ]
+        "tile_grid_size": [8, 8],
+        "segmentation": "otsu",
+        "global_threshold": 127
     }
 }

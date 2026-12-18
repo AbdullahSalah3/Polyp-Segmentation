@@ -1,38 +1,57 @@
+# config.py
+# The only place that reads configs/*.json. Every other file gets its settings here.
+# The meaning of every setting, and why it was chosen, is in configs/README.md.
 
-# Values chosen on the DEVELOPMENT set only (see the comments for the reason)
 
-CONFIG_A = {
-    "channel": "red",           # "gray" or "red": polyps differ more from tissue in red
-    "use_roi": True,            # ignore the black image border when thresholding
-    "roi_dark_thresh": 20,      # pixels darker than this belong to the black border
-    "roi_erode_size": 15,       # shrink the valid area to drop the border edge
-    "exclude_highlights": False,  # remove specular reflections (needs hole filling)
-    "highlight_thresh": 230,    # gray level of specular reflections
-    "enhancement": "stretch",   # see enhance() for all options; CLAHE lowered IoU
-    "threshold": "otsu",        # "otsu" or "global"
-    "clip_limit": 2.0,          # CLAHE contrast limit
-    "tile_grid_size": (8, 8),   # CLAHE tiles
-}
+import json
+from pathlib import Path
 
-CONFIG_B = {
-    **CONFIG_A,
-    "denoise": "median",        # none, mean, gaussian, median, alpha_trimmed, butterworth
-    "kernel_size": 5,           # spatial filter size
-    "cutoff_d0": 60.0,          # Butterworth cutoff
-    "order": 2,                 # Butterworth order
-    "segmentation": "otsu",     # otsu, adaptive, edge, global (adaptive/edge were lower)
-    "block_size": 101,          # adaptive threshold window
-    "c": -5,                    # negative: keep pixels brighter than local mean
-    "detector": "sobel",        # used when segmentation = "edge"
-}
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+CONFIG_DIR = PROJECT_ROOT / "configs"
 
-CONFIG_C = {
-    **CONFIG_B,
-    "exclude_highlights": True,  # reflections become holes, filled by fill_holes
-    "op_order": "close_then_open",
-    "se_shape": "ellipse",
-    "se_size": 9,
-    "min_area": 500,            # remove objects smaller than this (pixels)
-    "fill_holes": True,
-    "keep_largest": True,       # keep only the largest object (one polyp per image)
-}
+
+def read_json(path):
+    """Read one JSON file."""
+    with open(path, encoding="utf-8") as file:
+        return json.load(file)
+
+
+def write_json(path, data):
+    """Write one JSON file, creating its folder if needed."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "w", encoding="utf-8") as file:
+        json.dump(data, file, indent=4)
+
+
+SETTINGS = read_json(CONFIG_DIR / "settings.json")
+IMAGE_SIZE = tuple(SETTINGS["image_size"])                  # (width, height)
+WORK_SIZE = tuple(SETTINGS["learning"]["work_size"])        # input size of D and F
+
+
+def project_path(name):
+    """Return an absolute path from the "paths" section of settings.json."""
+    return PROJECT_ROOT / SETTINGS["paths"][name]
+
+
+def load_pipeline_config(name):
+    """
+    Return all parameters of one pipeline as a dictionary.
+    A file with "base" starts from the parameters of that pipeline and changes or adds
+    only its own, so a shared value is written once.
+    """
+    data = read_json(CONFIG_DIR / f"{name}.json")
+    base = load_pipeline_config(data["base"]) if "base" in data else {}
+    return {**base, **data["config"]}
+
+
+def load_final_config():
+    """Return (pipeline name, parameters) of the final pipeline."""
+    data = read_json(CONFIG_DIR / "final.json")
+    return data["pipeline"], data["config"]
+
+
+def save_final_config(name, notes):
+    """Write every parameter of the chosen final pipeline to configs/final.json."""
+    write_json(CONFIG_DIR / "final.json", {
+        "pipeline": name, "config": load_pipeline_config(name), "notes": notes,
+    })
